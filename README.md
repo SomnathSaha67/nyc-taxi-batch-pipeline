@@ -4,37 +4,50 @@ A batch pipeline that loads monthly NYC yellow taxi trip files into DuckDB, chec
 
 ## Problem and Solution
 
-Real trip data contains mistakes, such as negative fares or trips that end before they start. This program separates those rows before they reach any report. Running a month again replaces it, so tatls are never counted twice.
+Real trip data can contain invalid values, such as negative fares or trips that end before they start. The pipeline keeps those rows out of trip reports and records why they were rejected. Reprocessing a month replaces its existing rows, preventing trips from being counted twice.
 
 ## Architecture
 
-'''mermaid
+```mermaid
 flowchart LR
-    A[TLC Parquet file] --> B[Validate with DuckDB SQL]
-    B --> |good rows| C[(trips)]
-    B --> |bad rows + reason| D[(quarantine)]
-    C --> E[SQL reports]
-    D --> E
-    B --> F[(runs + log file)]
-'''
+    A[TLC monthly Parquet file] --> B[Download or reuse local file]
+    B --> C[Read and validate rows]
+    C -->|Accepted rows| D[(DuckDB trips table)]
+    C -->|Rejected rows with reason| E[(DuckDB quarantine table)]
+    C --> F[(DuckDB run history)]
+    D --> G[SQL reports]
+    E --> G
+    F --> G
+    C --> H[Pipeline log]
+```
 
-## Run it
+## Run
 
-'''bash
-pip install -r requirements.txt
+From the project directory, install the dependencies and process the desired months:
+
+```powershell
+python -m pip install -r requirements.txt
 python pipeline.py 2026-07 2026-08 2026-09 2026-10
-python pipeline.py report
-pytest
-'''
+```
 
-A month's file is downloaded into 'data/raw/' if it is not already there.
+To print the saved SQL reports:
+
+```powershell
+python pipeline.py report
+```
+
+The pipeline downloads a month's Parquet file to `data/raw/` if it is not already there. The DuckDB database is saved at `data/taxi.duckdb`. Run the tests with:
+
+```powershell
+python -m pytest
+```
 
 ## Technical design
 
 | Choice | Reason |
 | --- | --- |
 | Parquet read directly by DuckDB | No need to load the whole file into pandas |
-| On transaction per month (delete, then insert) | Re-runs are safe and a failure leaves old data in place |
+| One transaction per month (delete, then insert) | Re-runs are safe and a failure leaves old data in place |
 | Quarantine table | Rejected rows can be inspected and counted |
 | Optional columns filled with NULL | TLC adds columns over time |
 
@@ -42,7 +55,7 @@ A month's file is downloaded into 'data/raw/' if it is not already there.
 
 The first matching rule is recorded: exact duplicate, missing time, pickup outside the file's month, drop-off before pickup, distance below 0 or above 200 miles, negative fare or total, zone ID outside 1 to 265.
 
-A month with a missing required column or no good rows fails and not loaded.
+A month with a missing required column or no valid rows fails without replacing the existing data.
 
 ## Results
 
